@@ -19,11 +19,15 @@ use crossterm::event::DisableFocusChange;
 use crossterm::event::EnableBracketedPaste;
 use crossterm::event::EnableFocusChange;
 use crossterm::event::KeyEvent;
+#[cfg(not(windows))]
 use crossterm::event::KeyboardEnhancementFlags;
+#[cfg(not(windows))]
 use crossterm::event::PopKeyboardEnhancementFlags;
+#[cfg(not(windows))]
 use crossterm::event::PushKeyboardEnhancementFlags;
 use crossterm::terminal::EnterAlternateScreen;
 use crossterm::terminal::LeaveAlternateScreen;
+#[cfg(not(windows))]
 use crossterm::terminal::supports_keyboard_enhancement;
 use ratatui::backend::Backend;
 use ratatui::backend::CrosstermBackend;
@@ -68,10 +72,25 @@ fn should_emit_notification(condition: NotificationCondition, terminal_focused: 
     }
 }
 
+fn detect_enhanced_keys_support() -> bool {
+    #[cfg(windows)]
+    {
+        false
+    }
+
+    #[cfg(not(windows))]
+    {
+        supports_keyboard_enhancement().unwrap_or(false)
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::detect_enhanced_keys_support;
     use super::should_emit_notification;
     use codex_config::types::NotificationCondition;
+    #[cfg(not(windows))]
+    use crossterm::terminal::supports_keyboard_enhancement;
 
     #[test]
     fn unfocused_notification_condition_is_suppressed_when_focused() {
@@ -96,6 +115,21 @@ mod tests {
             /*terminal_focused*/ false
         ));
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_never_reports_enhanced_key_support() {
+        assert!(!detect_enhanced_keys_support());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn non_windows_uses_crossterm_enhanced_key_probe() {
+        assert_eq!(
+            detect_enhanced_keys_support(),
+            supports_keyboard_enhancement().unwrap_or(false)
+        );
+    }
 }
 
 pub fn set_modes() -> Result<()> {
@@ -105,17 +139,19 @@ pub fn set_modes() -> Result<()> {
     // Enable keyboard enhancement flags so modifiers for keys like Enter are disambiguated.
     // chat_composer.rs is using a keyboard event listener to enter for any modified keys
     // to create a new line that require this.
-    // Some terminals (notably legacy Windows consoles) do not support
-    // keyboard enhancement flags. Attempt to enable them, but continue
-    // gracefully if unsupported.
-    let _ = execute!(
-        stdout(),
-        PushKeyboardEnhancementFlags(
-            KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
-                | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
-                | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS
-        )
-    );
+    // Crossterm does not support progressive keyboard enhancement on Windows targets.
+    #[cfg(not(windows))]
+    {
+        // Some terminals still do not support these flags; continue gracefully if so.
+        let _ = execute!(
+            stdout(),
+            PushKeyboardEnhancementFlags(
+                KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+                    | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
+                    | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS
+            )
+        );
+    }
 
     let _ = execute!(stdout(), EnableFocusChange);
     Ok(())
@@ -164,8 +200,11 @@ impl Command for DisableAlternateScroll {
 }
 
 fn restore_common(should_disable_raw_mode: bool) -> Result<()> {
-    // Pop may fail on platforms that didn't support the push; ignore errors.
-    let _ = execute!(stdout(), PopKeyboardEnhancementFlags);
+    #[cfg(not(windows))]
+    {
+        // Pop may fail on platforms that didn't support the push; ignore errors.
+        let _ = execute!(stdout(), PopKeyboardEnhancementFlags);
+    }
     execute!(stdout(), DisableBracketedPaste)?;
     let _ = execute!(stdout(), DisableFocusChange);
     if should_disable_raw_mode {
@@ -305,7 +344,7 @@ impl Tui {
 
         // Detect keyboard enhancement support before any EventStream is created so the
         // crossterm poller can acquire its lock without contention.
-        let enhanced_keys_supported = supports_keyboard_enhancement().unwrap_or(false);
+        let enhanced_keys_supported = detect_enhanced_keys_support();
         // Cache this to avoid contention with the event reader.
         supports_color::on_cached(supports_color::Stream::Stdout);
         let _ = crate::terminal_palette::default_colors();

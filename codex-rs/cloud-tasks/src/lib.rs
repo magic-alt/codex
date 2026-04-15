@@ -766,8 +766,11 @@ pub async fn run_main(cli: Cli, _codex_linux_sandbox_exe: Option<PathBuf>) -> an
     use crossterm::ExecutableCommand;
     use crossterm::event::DisableBracketedPaste;
     use crossterm::event::EnableBracketedPaste;
+    #[cfg(not(windows))]
     use crossterm::event::KeyboardEnhancementFlags;
+    #[cfg(not(windows))]
     use crossterm::event::PopKeyboardEnhancementFlags;
+    #[cfg(not(windows))]
     use crossterm::event::PushKeyboardEnhancementFlags;
     use crossterm::terminal::EnterAlternateScreen;
     use crossterm::terminal::LeaveAlternateScreen;
@@ -779,16 +782,19 @@ pub async fn run_main(cli: Cli, _codex_linux_sandbox_exe: Option<PathBuf>) -> an
     enable_raw_mode()?;
     stdout.execute(EnterAlternateScreen)?;
     stdout.execute(EnableBracketedPaste)?;
-    // Enable enhanced key reporting so Shift+Enter is distinguishable from Enter.
-    // Some terminals may not support these flags; ignore errors if enabling fails.
-    let _ = crossterm::execute!(
-        std::io::stdout(),
-        PushKeyboardEnhancementFlags(
-            KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
-                | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
-                | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS
-        )
-    );
+    #[cfg(not(windows))]
+    {
+        // Crossterm does not support progressive keyboard enhancement on Windows targets.
+        // Some terminals may still reject these flags; ignore errors if enabling fails.
+        let _ = crossterm::execute!(
+            std::io::stdout(),
+            PushKeyboardEnhancementFlags(
+                KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+                    | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
+                    | KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS
+            )
+        );
+    }
     let backend_ui = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend_ui)?;
     terminal.clear()?;
@@ -2011,8 +2017,11 @@ pub async fn run_main(cli: Cli, _codex_linux_sandbox_exe: Option<PathBuf>) -> an
     disable_raw_mode().ok();
     terminal.show_cursor().ok();
     let _ = crossterm::execute!(std::io::stdout(), DisableBracketedPaste);
-    // Best-effort restore of keyboard enhancement flags before leaving alt screen.
-    let _ = crossterm::execute!(std::io::stdout(), PopKeyboardEnhancementFlags);
+    #[cfg(not(windows))]
+    {
+        // Best-effort restore of keyboard enhancement flags before leaving alt screen.
+        let _ = crossterm::execute!(std::io::stdout(), PopKeyboardEnhancementFlags);
+    }
     let _ = crossterm::execute!(std::io::stdout(), LeaveAlternateScreen);
 
     if exit_code != 0 {
